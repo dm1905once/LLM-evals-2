@@ -147,6 +147,9 @@ Here are the main directories and files in this repo:
 │       ├── prompt_metrics.png
 │       ├── prompt_observations.png
 │       └── prompts_playground.png
+├──  config/
+|   ├── config.yaml
+|   └── prompts.yaml
 ├── datasets/
 │   └── smartphones.json
 ├── tasks/

@@ -17,6 +17,8 @@ from langfuse import observe, propagate_attributes, get_client
 from langfuse.langchain import CallbackHandler
 from langchain_redis import RedisChatMessageHistory
 from langchain_core.messages import trim_messages
+from nemoguardrails import RailsConfig
+from nemoguardrails.integrations.langchain.runnable_rails import RunnableRails
 
 # Load environment variables from .env file
 dotenv.load_dotenv()
@@ -63,6 +65,11 @@ conversation = list(redis_history.messages)
 # Initialize Langfuse client
 langfuse = get_client()
 
+# Load guardrails configuration
+config = RailsConfig.from_path("config/")
+
+# Create guardrails instance for input validation only
+input_rails = RunnableRails(config, input_key="user_input")
 
 # ---------------------------
 # Load JSON Data and Build Qdrant Vector Store
@@ -262,6 +269,7 @@ def main():
         while True:
             user_input = input("User: ").strip()
             redis_history.add_message(HumanMessage(content=user_input))
+
             if user_input.lower() in ["exit", "quit", "bye", "end"]:
                 # Create a parent span for the goodbye message
                 with langfuse.start_as_current_observation(
@@ -301,19 +309,21 @@ def main():
                 )
 
                 print("\nThank you for your feedback!")
-
-                ### What's in history?
-                print("### What's in history?")
-                messages = redis_history.messages
-                for message in messages:
-                    print(f"{message.type}: {message.content}")
-
-                ### What's in conversation?
-                print("### What's in conversation?")
-                for message in conversation:
-                    print(f"{message.type}: {message.content}")
-
                 break
+
+            # Validate input with guardrails BEFORE invoking chains
+            validation_result = input_rails.invoke(
+                {"user_input": user_input},
+                config={"run_name": "input-validation", "callbacks": [langfuse_handler]}
+            )
+
+            # Check if input rail was triggered using metadata (not string matching)
+            rail_triggered = isinstance(validation_result, AIMessage) and validation_result.response_metadata.get("rails_triggered", False)
+
+            if rail_triggered:
+                # Rail triggered - skip further processing
+                print(f"System: {validation_result.content}")
+                continue  # Skip saving to Redis and proceed to next input
 
             conversation.append(HumanMessage(user_input))
 
